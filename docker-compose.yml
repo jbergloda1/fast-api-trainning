@@ -1,0 +1,79 @@
+version: '3.8'
+
+services:
+  web:
+    build: .
+    image: fast-api-project_web:latest
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app:/app/app
+      - ./tests:/app/tests
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+    depends_on:
+      - db
+      - redis
+    # Use Dockerfile entrypoint (entrypoint.sh) which runs migrations and seeds superuser
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  db:
+    image: postgres:13
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    env_file:
+      - .env
+    ports:
+      - "5433:5432"
+
+  redis:
+    image: redis:6
+    ports:
+      - "6379:6379"
+
+  celery_worker:
+    build: .
+    image: fast-api-project_celery:latest
+    volumes:
+      - ./app:/app/app
+      - ./alembic:/app/alembic
+      - ./alembic.ini:/app/alembic.ini
+      - ./.env:/app/.env
+      - ./celery-entrypoint.sh:/app/celery-entrypoint.sh
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+      - C_FORCE_ROOT=true
+    entrypoint: ["/app/celery-entrypoint.sh"]
+    depends_on:
+      - redis
+      - db
+    restart: unless-stopped
+
+  flower:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    image: fast-api-project_flower:latest
+    entrypoint: ["/app/flower-entrypoint.sh"]
+    ports:
+      - "5555:5555"
+    volumes:
+      - ./app:/app/app
+      - ./flower-entrypoint.sh:/app/flower-entrypoint.sh
+      - ./.env:/app/.env
+    env_file:
+      - .env
+    environment:
+      - PYTHONPATH=/app
+      - CELERY_BROKER_URL=redis://redis:6379/0
+    depends_on:
+      - redis
+      - celery_worker
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
